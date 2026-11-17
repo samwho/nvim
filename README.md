@@ -2,8 +2,8 @@
 
 This is a personal fork of [kickstart.nvim](https://github.com/nvim-lua/kickstart.nvim).
 It keeps Kickstart's single-file, `vim.pack`-based setup, but adds a workflow
-focused on Git, LSP diagnostics, web templates, code navigation, and a
-keyboard-driven file tree.
+focused on Git, LSP diagnostics, web templates, code navigation, Telescope
+file search, and a full-screen file tree.
 
 The main configuration is [`init.lua`](init.lua). The other custom files are:
 
@@ -73,9 +73,9 @@ The most-used mappings are below. `<leader>` means `,`.
 
 | Mapping | Action |
 | --- | --- |
-| `<leader>e` | Toggle the full-screen `nvim-tree` file chooser |
 | `<leader>ff` | Show recent files; typing searches all files with Telescope |
 | `<leader>fd` | Find files in the current file's directory |
+| `<leader>t` | Open full-screen Neo-tree; selecting a file closes the tree |
 | `<leader>sf` | Telescope file search |
 | `<leader>fb` | Find an existing buffer |
 | `<leader>sn` | Search Neovim configuration files |
@@ -87,10 +87,6 @@ The most-used mappings are below. `<leader>` means `,`.
 | `j/k` | Move by display line (`gj/gk`) |
 | `<Esc>` in normal mode | Clear search highlighting |
 | `<Esc><Esc>` in terminal mode | Leave terminal mode |
-
-Inside `nvim-tree`, `<Esc>` closes the tree, `/` starts live filtering, and
-opening a file closes the tree. Dotfiles are shown; Git-ignored files remain
-filtered.
 
 ### Search and LSP
 
@@ -120,6 +116,10 @@ Other Telescope mappings include `<leader>sh` (help), `<leader>sk` (keymaps),
 `<leader>sd` (diagnostics), `<leader>sr` (resume), `<leader>s.` (recent files),
 `<leader>sc` (commands), and `<leader>s/` (grep open files). `<leader>ff` starts with recent files, then searches all files once you type;
 `<leader>fd` searches the current file's directory.
+
+In the file tree, `<Enter>` opens a file or expands a directory, `/` starts
+recursive fuzzy search, and `<Esc>` or `,t` closes the tree without selecting.
+The tree is an editor-sized overlay, so opening it does not rearrange splits.
 
 ### Git
 
@@ -170,10 +170,10 @@ The important workflow changes are:
 
 In addition to Kickstart's plugins, this configuration adds or uses:
 
-- **gruvbox-material** instead of Tokyo Night, with a dark background.
-- **nvim-tree** for the file tree, with matching normal-window colours,
-  grouped empty directories, indent markers, Git status, and focused-file
-  updates without changing the project root.
+- **gruvbox-material** instead of Tokyo Night, with a dark background and
+  floating windows that blend into the editor background.
+- **Neo-tree** as a full-screen file chooser on `,t`, with recursive fuzzy
+  search and automatic closing after file selection.
 - **hop.nvim** for labelled word jumps.
 - **inlinediff-nvim** for character-level diffs.
 - **satellite.nvim** for the decorated scrollbar.

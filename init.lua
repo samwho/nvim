@@ -729,7 +729,7 @@ do
     spec = {
       { '<leader>s', group = '[S]earch', mode = { 'n', 'v' } },
       { '<leader>f', group = '[F]ile' },
-      { '<leader>t', group = '[T]oggle' },
+      { '<leader>t', desc = 'Full-screen file tree' },
       { 'gr', group = 'LSP Actions', mode = { 'n' } },
     },
   }
@@ -741,6 +741,7 @@ do
   --
   -- If you want to see what colorschemes are already installed, you can use `:Telescope colorscheme`.
   vim.o.background = 'dark'
+  vim.g.gruvbox_material_float_style = 'blend'
   vim.pack.add { gh 'sainnhe/gruvbox-material' }
   vim.cmd.colorscheme 'gruvbox-material'
 
@@ -1002,41 +1003,39 @@ end
 -- Telescope setup, keymaps, LSP picker mappings
 -- ============================================================
 do
-  local last_editor_win
-
-  local function focus_last_editor()
-    if
-      last_editor_win
-      and vim.api.nvim_win_is_valid(last_editor_win)
-      and vim.api.nvim_win_get_tabpage(last_editor_win) == vim.api.nvim_get_current_tabpage()
-    then
-      vim.api.nvim_set_current_win(last_editor_win)
-    else
-      vim.cmd.wincmd 'p'
-    end
-  end
-
-  -- Neo-tree keeps recursive fuzzy-search results inside the tree itself.
   vim.pack.add {
     gh 'nvim-lua/plenary.nvim',
     gh 'MunifTanjim/nui.nvim',
     gh 'nvim-tree/nvim-web-devicons',
     { src = gh 'nvim-neo-tree/neo-tree.nvim', version = 'v3.x' },
   }
+  local function sync_tree_highlights()
+    for group, target in pairs {
+      NeoTreeNormal = 'Normal',
+      NeoTreeNormalNC = 'Normal',
+      NeoTreeFloatNormal = 'Normal',
+      NeoTreeSignColumn = 'SignColumn',
+      NeoTreeEndOfBuffer = 'EndOfBuffer',
+    } do
+      vim.api.nvim_set_hl(0, group, vim.api.nvim_get_hl(0, { name = target, link = false }))
+    end
+  end
+
   require('neo-tree').setup {
-    close_if_last_window = true,
     window = {
-      position = 'right',
-      width = 32,
+      position = 'float',
+      popup = {
+        size = { height = '100%', width = '100%' },
+        position = '50%',
+        border = 'none',
+      },
       mappings = {
         ['<Esc>'] = 'close_window',
+        ['<leader>t'] = 'close_window',
       },
     },
     filesystem = {
-      follow_current_file = {
-        enabled = true,
-        leave_dirs_open = false,
-      },
+      follow_current_file = { enabled = true },
       find_by_full_path_words = true,
       filtered_items = {
         hide_dotfiles = false,
@@ -1045,61 +1044,44 @@ do
       },
       window = {
         mappings = {
-          ['/'] = {
-            'fuzzy_finder',
-            config = { keep_filter_on_submit = false },
-          },
+          ['/'] = { 'fuzzy_finder', config = { keep_filter_on_submit = false } },
         },
+      },
+    },
+    event_handlers = {
+      {
+        event = 'neo_tree_window_after_open',
+        handler = sync_tree_highlights,
+      },
+      {
+        event = 'file_opened',
+        handler = function() require('neo-tree.command').execute { action = 'close' } end,
       },
     },
   }
 
-  -- Make the tree inherit the active colorscheme instead of using its own
-  -- opaque background.
-  local function sync_neo_tree_highlights()
-    for target, source in pairs {
-      NeoTreeNormal = 'Normal',
-      NeoTreeNormalNC = 'Normal',
-      NeoTreeEndOfBuffer = 'EndOfBuffer',
-      NeoTreeWinSeparator = 'WinSeparator',
-    } do
-      vim.api.nvim_set_hl(0, target, { link = source })
-    end
-  end
-  sync_neo_tree_highlights()
-  vim.api.nvim_create_autocmd('ColorScheme', { callback = sync_neo_tree_highlights })
-
-  local neo_tree_command = require 'neo-tree.command'
-  local function show_file_tree(action)
-    neo_tree_command.execute {
-      action = action or 'show',
-      source = 'filesystem',
-      position = 'right',
-      reveal = true,
-    }
-  end
-
-  vim.keymap.set('n', '<leader>t', function()
-    if vim.bo.filetype == 'neo-tree' then
-      focus_last_editor()
-    else
-      last_editor_win = vim.api.nvim_get_current_win()
-      show_file_tree 'focus'
-    end
-  end, { desc = 'Toggle focus between editor and file tree' })
-
-  -- Keep a file tree visible in every editing session, without stealing focus
-  -- from the file Neovim opened for us.
-  vim.api.nvim_create_autocmd('VimEnter', {
-    callback = function()
-      local editor_win = vim.api.nvim_get_current_win()
-      last_editor_win = editor_win
-      vim.schedule(function()
-        show_file_tree()
-        if vim.api.nvim_win_is_valid(editor_win) then vim.api.nvim_set_current_win(editor_win) end
-      end)
+  sync_tree_highlights()
+  local tree_colors = vim.api.nvim_create_augroup('NeoTreeColors', { clear = true })
+  vim.api.nvim_create_autocmd('ColorScheme', {
+    group = tree_colors,
+    callback = sync_tree_highlights,
+  })
+  -- Apply after Neo-tree has configured each new or reopened window.
+  vim.api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
+    group = tree_colors,
+    callback = function(event)
+      if vim.bo[event.buf].filetype == 'neo-tree' then sync_tree_highlights() end
     end,
   })
+
+  vim.keymap.set('n', '<leader>t', function()
+    require('neo-tree.command').execute {
+      action = 'focus',
+      source = 'filesystem',
+      position = 'float',
+      reveal = true,
+    }
+  end, { desc = 'Open full-screen file tree' })
 
   -- [[ Fuzzy Finder (files, lsp, etc) ]]
   --
