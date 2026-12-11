@@ -59,7 +59,8 @@ These differ from the Kickstart defaults:
 
 - The global leader is `,`; the local leader remains `<Space>`.
 - Nerd Font support is enabled.
-- `80` is shown as a `colorcolumn` guide.
+- Column `80` uses a thin `│` guide via `virt-column.nvim`, not a shaded block.
+- One blank column separates line numbers from code.
 - The sign column is always reserved, and diagnostics use solid bullet signs.
 - The clipboard uses `unnamedplus`, undo history persists between sessions, and
   the usual Kickstart search, split, mouse, cursorline, scroll, whitespace,
@@ -197,9 +198,11 @@ The statusline is replaced with a compact custom layout containing:
 - current mode
 - added and removed lines across tracked changes and untracked files
 - the number of changed files in the repository, refreshed asynchronously
+- the current filename immediately after the Git stats, with modified/read-only markers
 - the current filetype and its icon
 
-It deliberately omits the default cursor line/column display.
+It deliberately omits the default cursor line/column display. There is no
+separate filename bar above the editor; buffer tabs retain their default colours.
 
 ## LSP, completion, and formatting
 

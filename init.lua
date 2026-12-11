@@ -92,6 +92,13 @@ do
   -- Enable faster startup by caching compiled Lua modules
   vim.loader.enable()
 
+  -- GUI/agent sessions may omit rustup's bin directory from PATH. LSP root
+  -- detection needs rustc, and rust-analyzer also needs cargo at runtime.
+  local cargo_bin = vim.fs.joinpath(vim.env.CARGO_HOME or vim.fn.expand '~/.cargo', 'bin')
+  if vim.fn.executable 'rustc' == 0 and vim.fn.executable(vim.fs.joinpath(cargo_bin, 'rustc')) == 1 then
+    vim.env.PATH = cargo_bin .. ':' .. vim.env.PATH
+  end
+
   -- Set <space> as the leader key
   -- See `:help mapleader`
   --  NOTE: Must happen before plugins are loaded (otherwise wrong leader will be used)
@@ -124,23 +131,6 @@ do
   -- Don't show the mode, since it's already in the status line
   vim.o.showmode = false
 
-  -- Show paths relative to the launch directory, falling back to ~/ outside it.
-  local launch_cwd = vim.fn.getcwd()
-  function _G.file_winbar_path()
-    local path = vim.api.nvim_buf_get_name(0)
-    return vim.fs.relpath(launch_cwd, path) or vim.fn.fnamemodify(path, ':~')
-  end
-  local function update_file_winbar()
-    local is_file = vim.bo.buftype == '' and vim.api.nvim_buf_get_name(0) ~= ''
-    local is_float = vim.api.nvim_win_get_config(0).relative ~= ''
-    vim.wo.winbar = is_file and not is_float and ' %<%{v:lua.file_winbar_path()} %m' or ''
-  end
-  vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter', 'BufFilePost' }, {
-    group = vim.api.nvim_create_augroup('file-path-winbar', { clear = true }),
-    callback = update_file_winbar,
-  })
-  update_file_winbar()
-
   -- Sync clipboard between OS and Neovim.
   --  Schedule the setting after `UiEnter` because it can increase startup-time.
   --  Remove this option if you want your OS clipboard to remain independent.
@@ -168,7 +158,7 @@ do
   -- Keep the sign column reserved so diagnostics do not shift the buffer
   vim.o.signcolumn = 'yes'
 
-  -- Show a guide where lines reach 80 characters.
+  -- The thin guide is drawn by virt-column instead of a full-cell background.
   vim.o.colorcolumn = '80'
 
   -- Decrease update time
@@ -633,7 +623,7 @@ do
     local sign = gitsigns.statuscolumn()
     return sign:match '%S' and sign or '%s'
   end
-  vim.o.statuscolumn = '%C%{%v:lua.gitsigns_statuscolumn()%}%=%{%v:virtnum > 0 ? "" : "%l"%}'
+  vim.o.statuscolumn = '%C%{%v:lua.gitsigns_statuscolumn()%}%=%{%v:virtnum > 0 ? "" : "%l"%} '
 
   -- Greedy navigation jumps between whole contiguous changes, not sub-hunks.
   -- Neovim's built-in `gcc` comment mapping is a longer prefix of `gc` and
@@ -745,6 +735,17 @@ do
   vim.pack.add { gh 'sainnhe/gruvbox-material' }
   vim.cmd.colorscheme 'gruvbox-material'
 
+  vim.pack.add { gh 'lukas-reineke/virt-column.nvim' }
+  require('virt-column').setup { char = '│', highlight = 'ColorColumnGuide' }
+  local function set_guide_highlight()
+    vim.api.nvim_set_hl(0, 'ColorColumnGuide', { fg = '#45403d' })
+  end
+  set_guide_highlight()
+  vim.api.nvim_create_autocmd('ColorScheme', {
+    group = vim.api.nvim_create_augroup('ColorColumnGuide', { clear = true }),
+    callback = set_guide_highlight,
+  })
+
   -- Make changed lines visible in both Diffview and inline diffs. Gruvbox's
   -- defaults are intentionally subtle, so use explicit foreground and
   -- background colours here.
@@ -786,7 +787,7 @@ do
   --  A collection of various small independent plugins/modules
   vim.pack.add { gh 'nvim-mini/mini.nvim' }
 
-  -- Delete files without closing their windows or disturbing the sidebar.
+  -- Delete buffers without closing their windows.
   local bufremove = require 'mini.bufremove'
   bufremove.setup()
   vim.api.nvim_create_user_command('Bdelete', function(command)
@@ -824,9 +825,6 @@ do
       show_buffer_close_icons = false,
       show_close_icon = false,
       show_tab_indicators = false,
-      offsets = {
-        { filetype = 'neo-tree', text = 'Files', highlight = 'Directory', text_align = 'left' },
-      },
     },
   }
   vim.keymap.set({ 'n', 'i' }, '<C-Left>', '<cmd>BufferLineCyclePrev<CR>', { desc = 'Previous buffer tab', silent = true })
@@ -860,7 +858,7 @@ do
   local statusline = require 'mini.statusline'
 
   -- Keep the statusline focused on the essentials: mode, repository-wide Git
-  -- diff, changed-file count, and language. Git commands run asynchronously
+  -- diff, changed-file count, filename, and language. Git commands run asynchronously
   -- and their results are cached so redrawing the statusline stays cheap.
   local changed_file_count
   local changed_file_root
@@ -967,6 +965,8 @@ do
 
     local groups = { { hl = mode_hl, strings = { mode } } }
     vim.list_extend(groups, git_info)
+    table.insert(groups, '%<')
+    table.insert(groups, { hl = 'MiniStatuslineFilename', strings = { '%f%m%r' } })
     table.insert(groups, '%=')
     table.insert(groups, { hl = 'MiniStatuslineFileinfo', strings = { language } })
     return statusline.combine_groups(groups)
@@ -1109,6 +1109,7 @@ do
 
   ---@type (string|vim.pack.Spec)[]
   local telescope_plugins = {
+    gh 'nvim-tree/nvim-web-devicons',
     gh 'nvim-lua/plenary.nvim',
     gh 'nvim-telescope/telescope.nvim',
     gh 'nvim-telescope/telescope-ui-select.nvim',
@@ -1742,7 +1743,31 @@ do
   local servers = {
     -- clangd = {},
     gopls = {},
-    rust_analyzer = {},
+    rust_analyzer = {
+      root_dir = function(bufnr, on_dir)
+        local filename = vim.api.nvim_buf_get_name(bufnr)
+        local crate = vim.fs.root(filename, { 'Cargo.toml' })
+        if not crate then
+          on_dir(vim.fs.root(filename, { 'rust-project.json', '.git' }) or vim.fs.dirname(filename))
+          return
+        end
+
+        -- Cargo discovers .cargo/config.toml from cwd, not --manifest-path.
+        -- In a monorepo, Neovim's cwd can be well above the Rust crate.
+        vim.system({ 'cargo', 'metadata', '--no-deps', '--format-version', '1' }, { cwd = crate, text = true }, function(result)
+          vim.schedule(function()
+            if not vim.api.nvim_buf_is_valid(bufnr) then return end
+            if result.code == 0 then
+              local ok, metadata = pcall(vim.json.decode, result.stdout)
+              on_dir(ok and metadata.workspace_root or crate)
+            else
+              vim.notify('Rust workspace discovery failed: ' .. (result.stderr or ''), vim.log.levels.WARN)
+              on_dir(crate)
+            end
+          end)
+        end)
+      end,
+    },
     taplo = {}, -- TOML language server
     html = {
       -- Django templates still contain ordinary HTML that the HTML language
@@ -2020,6 +2045,7 @@ do
       ruff_format = { command = python_command 'ruff' },
       isort = { command = python_command 'isort' },
       black = { command = python_command 'black' },
+      pint = { cwd = conform_util.root_file { 'pint.json', 'composer.json' } },
     },
     formatters_by_ft = {
       python = python_formatters,
@@ -2027,7 +2053,11 @@ do
       javascriptreact = web_code_formatters,
       typescript = web_code_formatters,
       typescriptreact = web_code_formatters,
-      json = web_document_formatters,
+      json = function(bufnr)
+        local formatters = web_document_formatters(bufnr)
+        -- Plain JSON needs no project config; keep explicit project tools first.
+        return #formatters > 0 and formatters or { 'jq' }
+      end,
       jsonc = web_document_formatters,
       css = web_document_formatters,
       scss = web_document_formatters,
@@ -2042,6 +2072,7 @@ do
       cpp = function(bufnr) return configured(bufnr, { '.clang-format', '_clang-format' }, 'clang_format') end,
       cs = function(bufnr) return configured(bufnr, { '.csharpierrc', 'dotnet-tools.json' }, 'csharpier') end,
       php = function(bufnr)
+        if require('conform').get_formatter_info('pint', bufnr).available then return { 'pint' } end
         return configured(bufnr, { '.php-cs-fixer.php', '.php-cs-fixer.dist.php' }, 'php_cs_fixer')
       end,
       sh = function(bufnr) return configured(bufnr, { '.editorconfig', '.shfmt' }, 'shfmt') end,
@@ -2285,7 +2316,6 @@ do
   -- require 'kickstart.plugins.indent_line'
   -- require 'kickstart.plugins.lint'
   -- require 'kickstart.plugins.autopairs'
-  -- require 'kickstart.plugins.neo-tree'
   -- require 'kickstart.plugins.gitsigns' -- adds gitsigns recommended keymaps
 
   -- NOTE: You can add your own plugins, configuration, etc from `lua/custom/plugins/*.lua`
